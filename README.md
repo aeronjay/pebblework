@@ -7,7 +7,7 @@
 **Small wins, stacked.** A calm, local-first tracker for your goals and tasks.<br/>
 Finish what you set out to do each day, claim it, and watch the stones pile up in your jar.
 
-<img src="docs/media/demo.gif" alt="Checking off daily quests, then claiming finished days so stones drop into the jar" width="900" />
+<img src="docs/media/demo.gif" alt="Holding a quest's circle until its ring closes to finish it, then the stones dropping into the jar on their own" width="900" />
 
 </div>
 
@@ -35,7 +35,7 @@ The rest of the app follows a few rules:
     <td colspan="2"><img src="docs/media/home-dark.png" alt="Home in dark mode" /></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><sub>Home: today's quests on the left, your jar and quest calendar on the right</sub></td>
+    <td colspan="2" align="center"><sub>Home: the next thing to do, your goals and today's plan on the left; your jar and quest calendar on the right</sub></td>
   </tr>
   <tr>
     <td><img src="docs/media/board.png" alt="Project board with columns and cards" /></td>
@@ -52,6 +52,14 @@ The rest of the app follows a few rules:
   <tr>
     <td align="center"><sub>Shelf of filled jars</sub></td>
     <td align="center"><sub>Weekly review</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/focus.png" alt="Focus setup with the last 7 days of sessions" /></td>
+    <td><img src="docs/media/goals.png" alt="Goals with linked quests and the last seven days" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Focus</sub></td>
+    <td align="center"><sub>Goals</sub></td>
   </tr>
 </table>
 
@@ -72,16 +80,18 @@ The rest of the app follows a few rules:
 |---|---|
 | **Next up** | The first card on Home names one thing to do now: what you planned for this hour, then today's main, daily and side quests, then work already started on a board, then loose ends. **Start, 25 min** or **Just 5 min** opens a focus session on it; **Not now** moves to the next candidate without rescheduling anything. If it's linked to a goal, the card says which, and why you wrote it mattered. |
 | **Goals** | Two kinds: something to reach ("Ship my portfolio site", with an optional target day) and someone to become ("someone who moves every day"). Link quests and projects to them when you create one or from the Goals tab. Home shows each goal's last seven days, days left, and a plain note when one has been quiet for three days. Quest rows say what they're for. |
-| **Quests** | Three kinds, each with its own color and stone: **Daily** (rituals on the days you pick: every day, weekdays, or Mon/Wed/Fri), **Main** (the big moves), and **Side** (errands, if time allows). Press <kbd>N</kbd> anywhere on Home to add one. |
+| **Quests** | Three kinds, each with its own color and stone: **Daily** (rituals on the days you pick: every day, weekdays, or Mon/Wed/Fri), **Main** (the big moves), and **Side** (errands, if time allows). Press <kbd>N</kbd> anywhere on Home to add one. In the Today view, drag unplanned quests to put them in your own order; planned ones stay on top, sorted by start time. |
+| **Hold to complete** | Finishing a quest or a loose end is a small act, not a stray tap: press and hold the circle until its ring closes, then let go on it. Slide off before letting go to back out. Unticking is still a single tap, and <kbd>Space</kbd> or <kbd>Enter</kbd> works the same way from the keyboard. |
 | **Plan tomorrow / today** | From 6 PM, Home asks you to plan **tomorrow**: pick up to 3 quests or loose ends and give each a start time, with an optional "if it slips, I'll…" fallback, so the morning starts with something to look forward to. Once it's planned, a small Tomorrow card shows what's waiting. The next morning, Home shows that plan for a quick review (**Looks good** or **Edit**) before the day starts. If you didn't plan the night before, the morning asks about today instead. One sheet covers both days (a Today / Tomorrow switch). The sheet also has a free-form **Note** for the day (anything that doesn't need a time), and a **New loose end** field that creates a loose end and puts it straight into the plan. Planned quests lead the Today list by time, with a **Next up** marker and a one-tap **Move to…** once a time has passed. On a new week, a new month, or after a few quiet days, the prompt opens with a fresh start. Planning earns no stones; doing does. |
 | **The promise** | A plan is a promise to yourself, like writing tomorrow on a sheet of paper. You make it by pressing and holding **I promise**, not with a quick tap. After that, times can still move (the alarm and **Move to…** work as before), but taking a promised thing out of the plan asks first and counts as a broken promise. So does moving a quest promised for today onto tomorrow's plan. A promise is kept when it's finished that day. The next morning, Home shows how yesterday went (kept, or broken, item by item) and how many promises you've kept so far. |
 | **Promises** | No page of their own: click a day on the calendar next to the jar to see what you promised for it (kept, broken, or still open) and the note you wrote with its plan. For today and tomorrow, **Edit plan** opens the plan sheet from there. |
 | **Quest calendar** | A month grid that marks each day as pending, ready, or claimed. Heavier days drop more stones, like a GitHub contribution graph. Stones drop on their own a few seconds after you finish something (you can untick it until then); switch that off in Settings to claim by hand with one **Claim** button instead. |
+| **Focus** | A Focus tab for one task at a time: type it or pick from in-progress cards and today's quests, choose 15, 25 or 45 minutes or no limit, and work in a full-screen session. The clock keeps counting past the plan so you aren't cut off mid-flow. Park stray thoughts as they come and save them to Notes afterwards. The wrap-up asks how focused it felt, can mark the linked quest or card done, and suggests a break sized to the work. The last 7 days of sessions are charted underneath. |
 | **Plan alarm** | When a start time in your plan arrives, Pebblework chimes three times and puts the task on screen over whatever you're looking at, with **Start, 25 min**, **Just 5 min** and **In 10 min**. Putting it off moves the slot in the plan, so it rings again at the new time instead of going quiet. It works while the app is open. |
 | **Reminders** | Optional notifications in the morning, at each start time in your plan, and once in the evening. They only fire while Pebblework is open in a tab or installed, since there's no server to push from. The installed app's icon also shows how many quests today still asks for. |
-| **The jar** | A physics-simulated jar (matter-js) where stones drop, bounce and settle. Its capacity scales with your quest load. Now and then a stone comes out golden. A jar that replaces a sealed one starts with 3 stones already in it. |
+| **The jar** | A physics-simulated jar (matter-js) where stones drop, bounce and settle. Its capacity scales with your quest load. Now and then a stone comes out golden. Drag the jar to shake it and hear the stones clink. A jar that replaces a sealed one starts with 3 stones already in it. |
 | **Backup reminder** | When your last backup is a month old, Home suggests downloading one. "Later" snoozes it for two weeks. |
-| **Projects** | Break bigger goals into Kanban boards with draggable columns, cards and subtasks. Every stage you finish earns a stone. |
+| **Projects** | Break bigger goals into Kanban boards with draggable columns, cards and subtasks. Every card and subtask you finish earns a stone. Archive a completed project to tuck it away; its stones stay. |
 | **Shelf** | Filled jars get sealed, labeled with their date range and kept, along with a breakdown by quest type. |
 | **Insights** | Current and longest runs (one missed day won't break a run; two in a row will), days you showed up, your strongest weekday, what you finish most, and the last 12 weeks. |
 | **Weekly review** | Three short prompts: what went well, what got in the way, and one tweak for next week. |
@@ -157,13 +167,17 @@ src/
 │   ├── marbles/     # Stone rarity and weight rules
 │   ├── projects/    # Project cards and list
 │   ├── board/       # Kanban boards for projects
-│   ├── focus/       # "In progress" strip
+│   ├── focus/       # Focus sessions, breaks and stats, plus the "In progress" strip
 │   ├── shelf/       # Filled jars
 │   ├── insights/    # Stats and charts
 │   ├── review/      # Weekly review
 │   ├── identity/    # Goals: outcomes to reach and "who I'm becoming" statements
 │   ├── next/        # Home's "Next up" card and the rules behind its pick
+│   ├── plan/        # Plan today/tomorrow, promises and the day note
+│   ├── alarm/       # The on-screen alarm at a plan's start times
+│   ├── tasks/       # Loose ends and the shared date picker
 │   ├── reminders/   # Notifications and the app badge
+│   ├── backup/      # Backup reminder on Home
 │   ├── notes/       # Notes
 │   └── …
 ├── screens/      # One component per route
