@@ -10,7 +10,8 @@ import { DEFAULT_DURATION } from '../focus/model'
 import { startSession } from '../focus/repo'
 import { buzz, chime } from '../jar/feedback'
 import { useNow, usePlan } from '../plan/hooks'
-import { formatTime, isHandled, liveSlots, slotKey } from '../plan/model'
+import { formatTime, liveSlots, slotView } from '../plan/model'
+import { useStages } from '../board/hooks'
 import { retimeSlot } from '../plan/repo'
 import { dayKey } from '../quests/day'
 import { useQuestToday } from '../quests/hooks'
@@ -47,6 +48,7 @@ export function PlanAlarm() {
   const settings = useLiveQuery(() => getSettings())
   const today = useQuestToday()
   const tasks = useTasks()
+  const stages = useStages()
   const session = useActiveSession()
   const todayKey = dayKey(useToday())
   const plan = usePlan(todayKey)
@@ -56,12 +58,11 @@ export function PlanAlarm() {
   const [busy, setBusy] = useState(false)
 
   const enabled = settings?.planAlarm ?? true
-  const ready = enabled && !!today && !!plan && today.todayKey === todayKey
+  const ready = enabled && !!today && !!plan && !!stages && today.todayKey === todayKey
   const slots: AlarmSlot[] = ready
-    ? liveSlots(plan.plan, today.items, tasks ?? []).map((s) => {
-        const item = s.questId ? today.items.find((i) => i.quest.id === s.questId) : undefined
-        const task = s.taskId ? tasks?.find((t) => t.id === s.taskId) : undefined
-        return { key: slotKey(s), time: s.time, title: item?.quest.title ?? task?.title ?? '', ifThen: s.ifThen, done: item ? isHandled(item) : !!task?.completedAt, questId: s.questId }
+    ? liveSlots(plan.plan, today.items, tasks ?? [], stages).map((s) => {
+        const v = slotView(s, today.items, tasks ?? [], stages)!
+        return { key: v.key, time: s.time, title: v.title, ifThen: s.ifThen, done: v.done, questId: v.questId, cardId: s.cardId }
       })
     : []
   // `tick` refreshes every half minute; `exact` lands right on the next start time. The later of the two is now.
@@ -111,7 +112,7 @@ export function PlanAlarm() {
     if (!alarm || busy) return
     setBusy(true)
     try {
-      await startSession({ task: alarm.title, plannedMin: minutes, questId: alarm.questId })
+      await startSession({ task: alarm.title, plannedMin: minutes, questId: alarm.questId, cardId: alarm.cardId })
       answer()
       navigate(href.focus)
     } finally {

@@ -4,15 +4,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { useToday } from '../app/useToday'
 import { BackupNudge } from '../features/backup/BackupNudge'
 import { QuestCalendar } from '../features/calendar/QuestCalendar'
-import { useInProgress } from '../features/board/hooks'
+import { useInProgress, useStages } from '../features/board/hooks'
 import { NowPanel } from '../features/focus/NowPanel'
 import { GoalsContext } from '../features/identity/goalContext'
 import { GoalsStrip } from '../features/identity/GoalsStrip'
 import { useIdentityViews } from '../features/identity/hooks'
 import { NextCard } from '../features/next/NextCard'
+import { StageFocusCard } from '../features/next/StageFocusCard'
 import { useNotTonight, useNow, usePlan, usePromiseRecord, usePromiseSeen } from '../features/plan/hooks'
 import { PromiseCard } from '../features/plan/PromiseCard'
-import { freshStart, isEvening, isHandled, liveSlots, needsReview, planCandidates, planDayKey, taskCandidates, type PlanDay } from '../features/plan/model'
+import { freshStart, isEvening, liveSlots, needsReview, planCandidates, planDayKey, slotView, stageCandidates, taskCandidates, type PlanDay } from '../features/plan/model'
 import { PlanPreview, PlanPrompt, type PreviewLine } from '../features/plan/PlanPrompt'
 import { reviewPlan, skipPlan } from '../features/plan/repo'
 import type { DayPlan } from '../db/types'
@@ -66,28 +67,29 @@ function Home() {
   const toast = useToast()
   const now = useNow()
   const inProgress = useInProgress()
+  const stages = useStages()
   const goalViews = useIdentityViews()
   const goals = useMemo(() => new Map((goalViews ?? []).map((v) => [v.identity.id, v.identity])), [goalViews])
   const autoClaim = useAutoClaimSetting()
   useAutoClaim(autoClaim)
-  const slots = quests ? liveSlots(plan, quests.items, tasks) : []
+  const slots = quests ? liveSlots(plan, quests.items, tasks, stages) : []
   // Evenings are for tomorrow: plan it the night before so the day starts with something to look forward to. Daytime
   // (or a morning with no plan from last night) is for today. Either card asks once; after that the header button is
   // the way in.
   const evening = isEvening(now)
   const tomorrowKey = planDayKey(todayKey, 'tomorrow')
   const [notTonight, skipTonight] = useNotTonight(tomorrowKey)
-  const hasCandidates = (ahead?: string) => !!quests && (planCandidates(quests.items, ahead).length > 0 || taskCandidates(tasks ?? []).length > 0)
+  const hasCandidates = (ahead?: string) =>
+    !!quests && (planCandidates(quests.items, ahead).length > 0 || taskCandidates(tasks ?? []).length > 0 || stageCandidates(stages ?? []).length > 0)
   const prompt: PlanDay | null = !quests || !planState
     ? null
     : evening
       ? !planState.tomorrow && !notTonight && hasCandidates(tomorrowKey) ? 'tomorrow' : null
       : !plan && hasCandidates() ? 'today' : null
   const linesOf = (p: DayPlan): PreviewLine[] =>
-    liveSlots(p, quests?.items ?? [], tasks).map((slot) => {
-      const item = slot.questId ? quests?.items.find((i) => i.quest.id === slot.questId) : undefined
-      const task = slot.taskId ? tasks?.find((t) => t.id === slot.taskId) : undefined
-      return { slot, title: item?.quest.title ?? task?.title ?? '', done: item ? isHandled(item) : !!task?.completedAt }
+    liveSlots(p, quests?.items ?? [], tasks, stages).map((slot) => {
+      const view = slotView(slot, quests?.items ?? [], tasks, stages)
+      return { slot, title: view?.title ?? '', done: !!view?.done }
     })
   const tomorrowLines = evening && quests && planState?.tomorrow ? linesOf(planState.tomorrow) : null
   // The morning after: last night's plan, shown for a quick look until "Looks good" or any change to it.
@@ -146,11 +148,22 @@ function Home() {
 
           <div className="order-2 flex min-w-0 flex-col gap-4">
             {/* First thing on the page after the date: the one thing to do now. */}
-            {quests && tasks && inProgress ? (
-              <NextCard now={now} todayKey={todayKey} items={quests.items} slots={slots} tasks={tasks} inProgress={inProgress} onAdd={() => setSheet({ mode: 'create', category: 'dq' })} />
+            {quests && tasks && inProgress && stages ? (
+              <NextCard
+                now={now}
+                todayKey={todayKey}
+                items={quests.items}
+                slots={slots}
+                tasks={tasks}
+                inProgress={inProgress}
+                stages={stages}
+                onAdd={() => setSheet({ mode: 'create', category: 'dq' })}
+              />
             ) : (
               <div aria-hidden className="h-[148px] animate-pulse rounded-card border border-line bg-surface motion-reduce:animate-none" />
             )}
+            {/* The bigger work, kept in view: the stage to be on and its next step. */}
+            {stages && <StageFocusCard todayKey={todayKey} slots={slots} stages={stages} />}
             {prompt === 'today' && (
               <PlanPrompt
                 day="today"
@@ -209,13 +222,15 @@ function Home() {
       </div>
 
       <QuestSheet target={sheet} todayKey={todayKey} onClose={() => setSheet(null)} />
-      {quests && (
+      {/* Waits for stages: the sheet seeds its draft once, and a planned stage it can't see yet would drop out of it. */}
+      {quests && stages && (
         <PlanSheet
           open={!!planning}
           day={planning ?? 'today'}
           todayKey={todayKey}
           items={quests.items}
           tasks={tasks ?? []}
+          stages={stages}
           plans={{ today: plan, tomorrow: planState?.tomorrow }}
           onClose={() => setPlanning(null)}
         />

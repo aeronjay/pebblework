@@ -10,12 +10,13 @@ export const RINGS = 3 // chimes per alarm, then it stays on screen quietly
 export const RING_EVERY_MS = 4000
 
 export interface AlarmSlot {
-  key: string // the plan slot's key ("q:<id>" / "t:<id>")
+  key: string // the plan slot's key (see slotKey)
   time: string // "HH:mm"
   title: string
   ifThen?: string
   done: boolean
-  questId?: string
+  questId?: string // the quest, or a stage's project
+  cardId?: string // a stage or subtask: its card (a focus session on it is started from here)
 }
 
 export function alarmId(s: Pick<AlarmSlot, 'key' | 'time'>): string {

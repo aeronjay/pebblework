@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import type { Card, QuestCategory } from '../../../db/types'
 import { CATEGORY } from '../../quests/meta'
 import { describeDue, subtaskProgress } from './model'
+import { FinishByBadge } from './FinishBy'
 
 interface FaceProps {
   card: Card
@@ -21,7 +22,8 @@ export function CardFace({ card, category, inDone, todayKey, pulse = 0, overlay 
   const sub = subtaskProgress(card.subtasks)
   const due = card.dueDate && !inDone ? describeDue(card.dueDate, todayKey) : undefined
   const color = CATEGORY[category].color
-  const hasMeta = sub.total > 0 || !!due || !!card.note
+  const deadline = !!card.deadline && !inDone
+  const hasMeta = sub.total > 0 || !!due || !!card.note || deadline
   const allDone = sub.total > 0 && sub.done === sub.total
   const chip = 'inline-flex h-[22px] items-center gap-1.5 rounded-[7px] px-1.5 font-medium'
   return (
@@ -74,6 +76,7 @@ export function CardFace({ card, category, inDone, todayKey, pulse = 0, overlay 
               </span>
             </span>
           )}
+          {deadline && <FinishByBadge deadline={card.deadline} todayKey={todayKey} />}
           {due && (
             <span
               className={`${chip} ${due.tone === 'later' ? 'bg-ink/[0.045] dark:bg-white/[0.06]' : 'bg-mq-soft text-mq-ink'}`}

@@ -3,9 +3,13 @@
 // Plans are made the evening before (tomorrow's plan is something to look forward to) or, failing that, in the morning.
 import { getDay } from 'date-fns'
 import type { DayPlan, PlanSlot, PromiseItem, Task } from '../../db/types'
+import type { StageItem } from '../board/repo'
 import { addDaysToKey, isAssigned, isoToDayKey, parseDayKey } from '../quests/day'
 import type { QuestItem } from '../quests/hooks'
 import { isDueToday } from '../quests/components/lists'
+import { slotKey } from './slot'
+
+export { slotKey } from './slot'
 
 export const MAX_PLAN_SLOTS = 3
 export const IF_THEN_MAX = 120
@@ -54,11 +58,6 @@ export function nowTime(now: Date): string {
 export function formatTime(t: string): string {
   const [h, m] = t.split(':').map(Number)
   return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
-// A slot's identity across quests and loose ends ("q:<id>" / "t:<id>").
-export function slotKey(s: Pick<PlanSlot, 'questId' | 'taskId'>): string {
-  return s.questId ? `q:${s.questId}` : `t:${s.taskId}`
 }
 
 export function sortSlots<T extends PlanSlot>(slots: T[]): T[] {
@@ -124,12 +123,13 @@ export function planGroup(i: QuestItem, ahead?: string): PlanGroup | undefined {
 }
 
 // What can go in a plan: anything open that could be worked on that day. Main quests first (they're the ones worth a
-// time); within a list, in the sheet's group order, then by due date.
+// time); within a list, in the sheet's group order, then by due date. Planning ahead leaves daily quests out: they come
+// round every day on their own, so tomorrow's few slots go to what wouldn't.
 export function planCandidates(items: QuestItem[], ahead?: string): QuestItem[] {
   const rank = { mq: 0, sq: 1, dq: 2 } as const
   const group = (i: QuestItem) => GROUP_ORDER.indexOf(planGroup(i, ahead)!)
   return items
-    .filter((i) => planKind(i, ahead))
+    .filter((i) => planKind(i, ahead) && !(ahead && i.quest.category === 'dq'))
     .sort((a, b) => rank[a.quest.category] - rank[b.quest.category] || group(a) - group(b) || (a.quest.dueDate ?? '').localeCompare(b.quest.dueDate ?? ''))
 }
 
@@ -166,23 +166,62 @@ export function promisedKeys(plan: DayPlan | undefined): Set<string> {
   return new Set((plan?.promise ?? []).filter((p) => !p.brokenAt).map((p) => p.key))
 }
 
-// What's finished today, by slot key (quests and projects as isHandled sees them, loose ends once completed).
-export function handledKeys(items: QuestItem[], tasks: Task[] = []): Set<string> {
-  return new Set([...items.filter(isHandled).map((i) => `q:${i.quest.id}`), ...tasks.filter((t) => t.completedAt).map((t) => `t:${t.id}`)])
+// What's finished, by slot key: quests and projects as isHandled sees them, loose ends once completed, stages once in
+// their done column, subtasks once checked.
+export function handledKeys(items: QuestItem[], tasks: Task[] = [], stages: StageItem[] = []): Set<string> {
+  return new Set([
+    ...items.filter(isHandled).map((i) => `q:${i.quest.id}`),
+    ...tasks.filter((t) => t.completedAt).map((t) => `t:${t.id}`),
+    ...stages.flatMap((s) => [...(s.done ? [`c:${s.card.id}`] : []), ...s.card.subtasks.filter((x) => x.done).map((x) => `s:${s.card.id}:${x.id}`)]),
+  ])
 }
 
-// Slots whose quest or loose end still exists (a deleted one drops out quietly).
-export function liveSlots(plan: DayPlan | undefined, items: QuestItem[], tasks: Task[] = []): PlanSlot[] {
+// What a slot points at, as a plan shows it. undefined when it no longer exists (deleted, or its project is).
+export interface SlotView {
+  key: string
+  title: string
+  done: boolean
+  questId?: string // the quest, or the stage's project (a focus session on it answers its alarm)
+  stage?: StageItem // a stage, or the stage a subtask belongs to
+}
+
+export function slotView(slot: PlanSlot, items: QuestItem[], tasks: Task[] = [], stages: StageItem[] = []): SlotView | undefined {
+  const key = slotKey(slot)
+  if (slot.questId) {
+    const item = items.find((i) => i.quest.id === slot.questId)
+    return item && { key, title: item.quest.title, done: isHandled(item), questId: item.quest.id }
+  }
+  if (slot.taskId) {
+    const task = tasks.find((t) => t.id === slot.taskId && !t.deletedAt)
+    return task && { key, title: task.title, done: !!task.completedAt }
+  }
+  const stage = stages.find((s) => s.card.id === slot.cardId)
+  if (!stage) return undefined
+  if (!slot.subtaskId) return { key, title: stage.card.title, done: stage.done, questId: stage.quest.id, stage }
+  const sub = stage.card.subtasks.find((x) => x.id === slot.subtaskId)
+  return sub && { key, title: sub.title, done: sub.done, questId: stage.quest.id, stage }
+}
+
+// Slots whose quest, loose end, stage or subtask still exists (a deleted one drops out quietly).
+export function liveSlots(plan: DayPlan | undefined, items: QuestItem[], tasks: Task[] = [], stages: StageItem[] = []): PlanSlot[] {
   if (!plan) return []
-  const quests = new Set(items.map((i) => i.quest.id))
-  const live = new Set(tasks.filter((t) => !t.deletedAt).map((t) => t.id))
-  return sortSlots(plan.slots.filter((s) => (s.questId ? quests.has(s.questId) : !!s.taskId && live.has(s.taskId))))
+  return sortSlots(plan.slots.filter((s) => !!slotView(s, items, tasks, stages)))
 }
 
-// The first planned quest or loose end not done yet: what to start next.
-export function nextSlot(slots: PlanSlot[], items: QuestItem[], tasks: Task[] = []): PlanSlot | undefined {
-  const done = handledKeys(items, tasks)
+// The first planned thing not done yet: what to start next.
+export function nextSlot(slots: PlanSlot[], items: QuestItem[], tasks: Task[] = [], stages: StageItem[] = []): PlanSlot | undefined {
+  const done = handledKeys(items, tasks, stages)
   return slots.find((s) => !done.has(slotKey(s)))
+}
+
+// Stages worth a time: open ones, those with a deadline first (soonest, so late ones lead), the rest in board order.
+export function stageCandidates(stages: StageItem[]): StageItem[] {
+  const far = '9999-12-31'
+  return stages
+    .map((s, i) => [s, i] as const)
+    .filter(([s]) => s.open)
+    .sort(([a, i], [b, j]) => (a.card.deadline ?? far).localeCompare(b.card.deadline ?? far) || i - j)
+    .map(([s]) => s)
 }
 
 // Planned quests first, by time; the rest keep their order.

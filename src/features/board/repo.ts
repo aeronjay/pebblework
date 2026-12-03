@@ -6,6 +6,7 @@ import { db, getDeviceId, getSettings, newId, newMeta, type MarbleDB } from '../
 import type { BoardColumn, Card, Quest, QuestCompletion, Subtask } from '../../db/types'
 import { cardCompletionId, dayKey, isProject, projectCompletionId, subtaskCompletionId } from '../quests/day'
 import { QuestError } from '../quests/errors'
+import { forgetInPlans } from '../plan/forget'
 
 export const DEFAULT_COLUMNS = ['To do', 'In progress', 'Done']
 export const MIN_COLUMNS = 2
@@ -16,6 +17,7 @@ export interface CardPatch {
   title?: string
   note?: string | null
   dueDate?: string | null // dayKey reminder
+  deadline?: string | null // dayKey "finish by"
 }
 
 // What a card move did to today's stones (for the "+1 stone ready to claim today" toast).
@@ -71,7 +73,7 @@ function clampIndex(i: number, length: number): number {
 }
 
 function tables(database: MarbleDB) {
-  return [database.quests, database.boardColumns, database.cards, database.questCompletions, database.dayClaims]
+  return [database.quests, database.boardColumns, database.cards, database.questCompletions, database.dayClaims, database.dayPlans]
 }
 
 async function getProject(questId: string, database: MarbleDB): Promise<Quest> {
@@ -277,11 +279,16 @@ export async function updateCard(id: string, patch: CardPatch, now: Date = new D
       if (patch.dueDate && !/^\d{4}-\d{2}-\d{2}$/.test(patch.dueDate)) throw new QuestError('Pick a valid date.')
       changes.dueDate = patch.dueDate || undefined
     }
+    if (patch.deadline !== undefined) {
+      if (patch.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(patch.deadline)) throw new QuestError('Pick a valid date.')
+      changes.deadline = patch.deadline || undefined
+    }
     await database.cards.update(id, changes)
   })
 }
 
-// Soft delete; withdraws the card's completion if it was stamped today and isn't claimed.
+// Soft delete; withdraws the card's completion if it was stamped today and isn't claimed. The stage (and any of its
+// subtasks) leaves today's and later plans.
 export async function deleteCard(id: string, now: Date = new Date(), database: MarbleDB = db): Promise<CardMoveResult> {
   return database.transaction('rw', tables(database), async () => {
     const card = await getCard(id, database)
@@ -291,6 +298,7 @@ export async function deleteCard(id: string, now: Date = new Date(), database: M
     const withdrawn = await withdraw(cardCompletionId(id), now, database)
     let subWithdrawn = false
     for (const s of card.subtasks) if (await withdraw(subtaskCompletionId(id, s.id), now, database)) subWithdrawn = true
+    await forgetInPlans(`c:${id}`, dayKey(now), now, database, `s:${id}:`)
     return { awarded: false, withdrawn: withdrawn || subWithdrawn, todayClaimed: await isClaimedLive(cardCompletionId(id), database) }
   })
 }
@@ -416,7 +424,10 @@ export async function deleteSubtask(
       list.splice(indexOf(list, subtaskId), 1)
       return list
     },
-    async (card) => ({ awarded: false, withdrawn: await withdraw(subtaskCompletionId(card.id, subtaskId), now, database) }),
+    async (card) => {
+      await forgetInPlans(`s:${card.id}:${subtaskId}`, dayKey(now), now, database)
+      return { awarded: false, withdrawn: await withdraw(subtaskCompletionId(card.id, subtaskId), now, database) }
+    },
   )
 }
 
@@ -539,6 +550,45 @@ export async function loadInProgress(database: MarbleDB = db): Promise<InProgres
   )
   const settings = await database.settings.get('settings')
   return orderInProgress(perQuest.flat(), settings?.inProgressOrder)
+}
+
+// A stage (board card) as plans see it: every live card of every live project, done ones and finished projects
+// included, so a plan can still name what it planned. `open` = could still be planned: not in the done column, on a
+// project that's neither complete nor archived.
+export interface StageItem extends InProgressItem {
+  columns: BoardColumn[] // the board's live columns, in order (the last is the done column)
+  done: boolean // in the done column
+  open: boolean
+}
+
+// Ordered like the Projects grid, then by column, then by position in the column.
+export async function loadStages(database: MarbleDB = db): Promise<StageItem[]> {
+  const quests = (await database.quests.filter((q) => !q.deletedAt && isProject(q)).toArray()).sort(
+    (a, b) => (a.projectOrder ?? Infinity) - (b.projectOrder ?? Infinity) || a.category.localeCompare(b.category) || a.order - b.order || a.createdAt.localeCompare(b.createdAt),
+  )
+  const perQuest = await Promise.all(
+    quests.map(async (quest) => {
+      const columns = await liveColumns(quest.id, database)
+      const at = new Map(columns.map((c, i) => [c.id, i]))
+      const doneId = columns[columns.length - 1]?.id
+      const cards = sortByOrder(await database.cards.where('questId').equals(quest.id).filter((c) => !c.deletedAt && at.has(c.columnId)).toArray())
+      return cards
+        .sort((a, b) => at.get(a.columnId)! - at.get(b.columnId)!)
+        .map((card): StageItem => {
+          const done = card.columnId === doneId
+          return {
+            card,
+            column: columns[at.get(card.columnId)!],
+            columns,
+            quest,
+            subtasks: { done: card.subtasks.filter((s) => s.done).length, total: card.subtasks.length },
+            done,
+            open: !done && !quest.projectDoneAt && !quest.archivedAt,
+          }
+        })
+    }),
+  )
+  return perQuest.flat()
 }
 
 // The automatic order, then the saved manual order on top of it: listed cards first in that order, the rest after

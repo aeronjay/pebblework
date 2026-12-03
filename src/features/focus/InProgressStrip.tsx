@@ -19,7 +19,7 @@ import { arrayMove } from '../board/components/model'
 import type { InProgressItem } from '../board/hooks'
 import { reorderInProgress } from '../board/repo'
 import { useToast } from '../quests/components/toastContext'
-import { deadlineOf, type DeadlineTone } from '../projects/model'
+import { deadlineOf, finishBy, type DeadlineTone } from '../projects/model'
 import { CATEGORY } from '../quests/meta'
 
 const TONE: Record<DeadlineTone, string> = {
@@ -144,7 +144,9 @@ function SortableItem({ item, todayKey }: { item: InProgressItem; todayKey: stri
 
 function Item({ item: { card, column, quest, subtasks }, todayKey }: { item: InProgressItem; todayKey: string }) {
   const meta = CATEGORY[quest.category]
-  const due = deadlineOf(card.dueDate, todayKey, false)
+  // The stage's own deadline wins over its reminder: it's the date you set out to finish by.
+  const fin = finishBy(card.deadline, todayKey, false)
+  const due = fin ? { label: fin.days === 0 ? 'Finish today' : `${fin.left}`, tone: fin.tone } : deadlineOf(card.dueDate, todayKey, false)
   const stage = column.title.trim().toLowerCase() === 'in progress' ? undefined : column.title
   const pct = subtasks.total ? subtasks.done / subtasks.total : 0
   return (

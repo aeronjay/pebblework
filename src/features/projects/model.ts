@@ -2,7 +2,7 @@ import { differenceInCalendarDays, formatDistanceStrict } from 'date-fns'
 import type { QuestCategory } from '../../db/types'
 import type { ProjectSummary } from '../board/hooks'
 import { parseDayKey } from '../quests/day'
-import { formatDay } from '../quests/components/describe'
+import { formatDay, formatDayInline } from '../quests/components/describe'
 
 export type ProjectFilter = 'all' | QuestCategory
 
@@ -64,6 +64,31 @@ export function deadlineOf(dueDate: string | undefined, todayKey: string, done: 
   if (diff < 0) return { label: diff === -1 ? '1 day late' : `${-diff} days late`, tone: 'late' }
   if (diff === 0) return { label: 'Due today', tone: 'soon' }
   return { label: `Due ${formatDay(dueDate, todayKey)}`, tone: diff <= 3 ? 'soon' : 'calm' }
+}
+
+// A stage's deadline ("finish by"): unlike a reminder, it's a line you drew yourself, so it always says how much time
+// is left. `label` = "Finish by Fri"; `left` = "3 days left", "Today", "2 days late". undefined once the stage is done.
+export interface FinishBy extends Deadline {
+  left: string
+  days: number // days left; negative = late
+}
+
+// Chip colors for a stage deadline, by tone.
+export const FINISH_TONE: Record<DeadlineTone, string> = {
+  calm: 'bg-ink/[0.045] text-muted dark:bg-white/[0.06]',
+  soon: 'bg-blaze-soft text-blaze-ink',
+  late: 'bg-danger-soft text-danger-ink',
+}
+
+export const FINISH_SOON_DAYS = 3 // this close, a deadline turns warm (and Home starts bringing the stage up)
+
+export function finishBy(deadline: string | undefined, todayKey: string, done: boolean): FinishBy | undefined {
+  if (!deadline || done) return undefined
+  const days = differenceInCalendarDays(parseDayKey(deadline), parseDayKey(todayKey))
+  const label = days === 0 ? 'Finish today' : `Finish by ${formatDayInline(deadline, todayKey)}`
+  const tone: DeadlineTone = days < 0 ? 'late' : days <= FINISH_SOON_DAYS ? 'soon' : 'calm'
+  const left = days < 0 ? (days === -1 ? '1 day late' : `${-days} days late`) : days === 0 ? 'Today' : days === 1 ? '1 day left' : `${days} days left`
+  return { label, left, tone, days }
 }
 
 // "Updated 2 hours ago" / "Updated just now".

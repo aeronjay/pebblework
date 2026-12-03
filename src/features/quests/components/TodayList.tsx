@@ -19,11 +19,12 @@ import { nextSlot, orderByPlan, slotKey } from '../../plan/model'
 import { retimeSlot } from '../../plan/repo'
 import { useTasks } from '../../tasks/hooks'
 import { PlannedTaskRow } from '../../tasks/PlannedTaskRow'
+import { PlannedStageRow } from '../../plan/PlannedStageRow'
 import type { QuestItem } from '../hooks'
 import type { QuestCategory } from '../../../db/types'
 import { placeQuest } from '../repo'
 import { reorderWithin, todayItems, withListOrder } from './lists'
-import type { ProjectSummary } from '../../board/hooks'
+import { useStages, type ProjectSummary, type StageItem } from '../../board/hooks'
 import { isProject } from '../day'
 import { useAutoClaimSetting } from '../useAutoClaim'
 import { ProjectRow } from './ProjectRow'
@@ -61,13 +62,14 @@ export function TodayList({ items: live, todayKey, claimed, onAdd, onEdit, onBro
   const toast = useToast()
   const now = useNow()
   const tasks = useTasks()
+  const stages = useStages()
   const autoClaim = useAutoClaimSetting()
   // Planned quests (incl. undated ones and projects picked for today) lead, by start time; the rest keep their list order.
   const plannedIds = new Set(slots.flatMap((s) => (s.questId ? [s.questId] : [])))
   const base = todayItems(items)
   const inBase = new Set(base.map((i) => i.quest.id))
   const day = orderByPlan([...base, ...items.filter((i) => plannedIds.has(i.quest.id) && !inBase.has(i.quest.id))], slots)
-  const next = nextSlot(slots, items, tasks)
+  const next = nextSlot(slots, items, tasks, stages)
   const planOf = (slot: PlanSlot): RowPlan => ({
     slot,
     next: !!next && slotKey(next) === slotKey(slot),
@@ -81,6 +83,9 @@ export function TodayList({ items: live, todayKey, claimed, onAdd, onEdit, onBro
   // Loose ends in the plan sit among the planned quests, at their times.
   const taskById = new Map((tasks ?? []).map((t) => [t.id, t]))
   const plannedTasks = slots.flatMap((slot) => (slot.taskId && taskById.has(slot.taskId) ? [{ slot, task: taskById.get(slot.taskId)! }] : []))
+  // So do stages and subtasks.
+  const stageById = new Map((stages ?? []).map((s) => [s.card.id, s]))
+  const plannedStages = slots.flatMap((slot) => (slot.cardId && stageById.has(slot.cardId) ? [{ slot, stage: stageById.get(slot.cardId)! }] : []))
   // Ids seen open in this view; it only grows. Updated during render (React's "adjusting state when props change"),
   // so a quest that turns done is already known and stays put instead of folding away under its check animation.
   const [seenOpen, setSeenOpen] = useState(() => new Set(day.filter((i) => !i.done).map((i) => i.quest.id)))
@@ -89,10 +94,14 @@ export function TodayList({ items: live, todayKey, claimed, onAdd, onEdit, onBro
   const shown = day.filter((i) => !i.done || seenOpen.has(i.quest.id))
   const folded = day.filter((i) => i.done && !seenOpen.has(i.quest.id))
   const byQuest = new Map(shown.map((i) => [i.quest.id, i]))
-  type Entry = { kind: 'quest'; item: QuestItem } | { kind: 'task'; task: Task; slot: PlanSlot }
+  type Entry = { kind: 'quest'; item: QuestItem } | { kind: 'task'; task: Task; slot: PlanSlot } | { kind: 'stage'; stage: StageItem; slot: PlanSlot }
   const rows: Entry[] = [
     ...slots.flatMap((slot): Entry[] => {
       if (slot.questId) return byQuest.has(slot.questId) ? [{ kind: 'quest', item: byQuest.get(slot.questId)! }] : []
+      if (slot.cardId) {
+        const c = plannedStages.find((p) => p.slot === slot)
+        return c ? [{ kind: 'stage', ...c }] : []
+      }
       const t = plannedTasks.find((p) => p.slot === slot)
       return t ? [{ kind: 'task', ...t }] : []
     }),
@@ -131,7 +140,7 @@ export function TodayList({ items: live, todayKey, claimed, onAdd, onEdit, onBro
 
   return (
     <div className="rounded-card border border-line bg-surface px-1.5 pt-1.5 pb-2 sm:px-2">
-      {day.length === 0 && plannedTasks.length === 0 ? (
+      {day.length === 0 && plannedTasks.length === 0 && plannedStages.length === 0 ? (
         <div className="px-3 pt-5 pb-4 text-center">
           <p className="font-display text-[17px] font-normal text-ink">Nothing due today</p>
           <p className="mx-auto mt-1 max-w-[34ch] text-[13px] leading-relaxed text-muted">
@@ -162,6 +171,9 @@ export function TodayList({ items: live, todayKey, claimed, onAdd, onEdit, onBro
                 <AnimatePresence initial={false}>
                   {rows.map((row) => {
                     if (row.kind === 'task') return <PlannedTaskRow key={`t:${row.task.id}`} task={row.task} todayKey={todayKey} plan={planOf(row.slot)} />
+                    if (row.kind === 'stage') {
+                      return <PlannedStageRow key={slotKey(row.slot)} stage={row.stage} subtaskId={row.slot.subtaskId} todayKey={todayKey} plan={planOf(row.slot)} />
+                    }
                     const { item } = row
                     if (plannedIds.has(item.quest.id)) return renderQuest(item)
                     return (

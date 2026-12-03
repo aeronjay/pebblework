@@ -1,17 +1,18 @@
 import { format } from 'date-fns'
 import { CornerDownRight, Plus, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { db } from '../../db/db'
-import type { DayPlan, PlanSlot, Task } from '../../db/types'
+import type { DayPlan, Task } from '../../db/types'
+import type { StageItem } from '../board/repo'
 import { trapTab, useModal } from '../board/components/a11y'
-import { formatDayInline } from '../quests/components/describe'
+import { FinishByControl } from '../board/components/FinishBy'
 import { useToast } from '../quests/components/toastContext'
 import { isoToDayKey, parseDayKey } from '../quests/day'
 import { createTask } from '../tasks/repo'
 import type { QuestItem } from '../quests/hooks'
-import { CATEGORY } from '../quests/meta'
+import { questEntry, stageEntry, subtaskEntry, taskEntry, type Entry } from './entries'
 import { useNow } from './hooks'
 import {
   IF_THEN_MAX,
@@ -23,13 +24,14 @@ import {
   planDayKey,
   planGroup,
   planGroups,
-  planKind,
   promisedKeys,
   slotKey,
+  stageCandidates,
   suggestTime,
   taskCandidates,
   type PlanDay,
 } from './model'
+import { PlanPicker, type StageChoice } from './PlanPicker'
 import { cleanNote, planDay, skipPlan } from './repo'
 
 interface Props {
@@ -37,6 +39,7 @@ interface Props {
   todayKey: string
   items: QuestItem[]
   tasks: Task[] // loose ends
+  stages: StageItem[] // every stage (board card) of every live project
   plans: Record<PlanDay, DayPlan | undefined>
   day: PlanDay // which day the sheet opens on
   onClose: () => void
@@ -44,23 +47,11 @@ interface Props {
 
 const DAYS: PlanDay[] = ['today', 'tomorrow']
 
-// "Plan today" / "Plan tomorrow": the plan itself on top (a short timeline of up to three start times), what you could
-// add below. A switch flips between the two days; each keeps its own draft until the sheet closes.
+// "Plan today" / "Plan tomorrow": the plan itself (a short timeline of up to three start times) and the day's note.
+// What could go in it is chosen in a second modal (PlanPicker), opened from an empty slot, so the plan stays short.
+// A switch flips between the two days; each keeps its own draft until the sheet closes.
 export function PlanSheet(props: Props) {
   return createPortal(<AnimatePresence>{props.open && <Sheet {...props} />}</AnimatePresence>, document.body)
-}
-
-// One thing that can be planned, a quest or a loose end, as the sheet shows it.
-interface Entry {
-  key: string // slotKey
-  ref: Pick<PlanSlot, 'questId' | 'taskId'>
-  title: string
-  icon: ReactNode
-  label: string // "Main Quest", "Loose end"
-  labelColor?: string
-  sub: string // in the list: when it's due, if that matters
-  note: string // in the plan: what saving will do to it, if anything
-  dueTime?: string
 }
 
 interface Choice {
@@ -83,7 +74,7 @@ function sameDraft(a: Choice[], b: Choice[]): boolean {
 
 const LOOSE_END_MAX = 200
 
-function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onClose }: Props) {
+function Sheet({ todayKey, items, tasks: liveTasks, stages, plans, day: initialDay, onClose }: Props) {
   const reduce = useReducedMotion()
   const toast = useToast()
   const now = useNow()
@@ -103,6 +94,10 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
     new Map<string, Entry>([
       ...items.map((i) => [`q:${i.quest.id}`, questEntry(i, todayKey, d)] as const),
       ...tasks.filter((t) => !t.deletedAt).map((t) => [`t:${t.id}`, taskEntry(t, todayKey)] as const),
+      ...stages.flatMap((s) => [
+        [`c:${s.card.id}`, stageEntry(s)] as const,
+        ...s.card.subtasks.map((x) => [`s:${s.card.id}:${x.id}`, subtaskEntry(s, x.id)!] as const),
+      ]),
     ])
   const entries = entriesFor(day)
   // In time order, re-sorted when a time is committed (not while typing, so a row never jumps under the cursor).
@@ -128,26 +123,39 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
 
   const picked = new Set(picks.map((p) => p.key))
   const full = picks.length >= MAX_PLAN_SLOTS
-  const candidates = planCandidates(items, ahead).filter((i) => !picked.has(`q:${i.quest.id}`))
-  const questGroups = planGroups(day).map((g) => ({
-    id: g.group as string,
-    label: g.label,
-    entries: candidates.filter((i) => planGroup(i, ahead) === g.group).map((i) => entries.get(`q:${i.quest.id}`)!),
-  }))
-  const looseEnds = {
-    id: 'loose',
-    label: 'Loose ends',
-    entries: taskCandidates(tasks)
-      .filter((t) => !picked.has(`t:${t.id}`))
-      .map((t) => entries.get(`t:${t.id}`)!),
+  // What the picker offers. Picked things stay listed there (ticked), so they can be taken back out in place.
+  const candidates = planCandidates(items, ahead)
+  // Each quest says when it's due ("Due today", "Missed", "No date"); projects and later ones say it in their own line.
+  const groupLabel = new Map(planGroups(day).map((g) => [g.group, g.label]))
+  const quests = candidates.map((i): Entry => {
+    const group = planGroup(i, ahead)
+    const entry = entries.get(`q:${i.quest.id}`)!
+    return group === 'project' || group === 'moved' ? entry : { ...entry, group: groupLabel.get(group!) }
+  })
+  const looseEnds = taskCandidates(tasks).map((t) => entries.get(`t:${t.id}`)!)
+  // Open stages by project, deadlines first (soonest first).
+  const stagesByProject = new Map<string, StageChoice[]>()
+  for (const s of stageCandidates(stages)) {
+    const list = stagesByProject.get(s.quest.id) ?? []
+    list.push({
+      entry: entries.get(`c:${s.card.id}`)!,
+      stage: s,
+      subtasks: s.card.subtasks.filter((x) => !x.done || picked.has(`s:${s.card.id}:${x.id}`)).map((x) => entries.get(`s:${s.card.id}:${x.id}`)!),
+    })
+    stagesByProject.set(s.quest.id, list)
   }
-  // Loose ends go before quests due on a later day: they're usually small, and for today.
-  const groups = [...questGroups.slice(0, -1), looseEnds, ...questGroups.slice(-1)].filter((g) => g.entries.length)
+  const [choosing, setChoosing] = useState(false)
 
   function add(entry: Entry) {
-    if (full) return
+    if (full || picked.has(entry.key)) return
     const latest = byTime(picks).at(-1)?.time
     setPicks(byTime([...picks, { key: entry.key, time: suggestTime(entry.dueTime, latest, planClock(now, day)), ifThen: '' }]))
+  }
+
+  // From the picker: in, or back out (never a promised one: the plan asks before breaking a promise).
+  function toggle(entry: Entry) {
+    if (!picked.has(entry.key)) add(entry)
+    else if (!promised.has(entry.key)) remove(entry.key)
   }
 
   // A new loose end, made here and put straight into the plan.
@@ -259,7 +267,7 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
                 {day === 'today' && plan?.promise?.length && isoToDayKey(plan.promisedAt ?? plan.createdAt) < plan.dayKey
                   ? 'You promised this last night. Times can move; what you promised stays until it’s done.'
                   : day === 'today'
-                  ? `Pick up to ${MAX_PLAN_SLOTS} things you’ll do today, quests or loose ends, and when you’ll start each one. Saving it is a promise to yourself.`
+                  ? `Pick up to ${MAX_PLAN_SLOTS} things you’ll do today (quests, stages or loose ends) and when you’ll start each one. Saving it is a promise to yourself.`
                   : `Pick up to ${MAX_PLAN_SLOTS} things you’ll do tomorrow and when you’ll start each one. Saving it is a promise to yourself.`}
               </p>
               <div role="radiogroup" aria-label="Which day" className="mt-3 inline-flex rounded-full bg-sunken p-0.5">
@@ -358,6 +366,12 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
                               <X aria-hidden className="size-3.5" strokeWidth={2} />
                             </button>
                           </div>
+                          {entry.stage && (
+                            <div className="mt-1.5 flex items-center gap-2">
+                              <FinishByControl card={entry.stage.card} todayKey={todayKey} done={entry.stage.done} />
+                              {!entry.stage.card.deadline && !entry.stage.done && <span className="text-[12px] text-faint">{entry.kind === 'subtask' ? `When should “${entry.stage.card.title}” be finished?` : 'When should this stage be finished?'}</span>}
+                            </div>
+                          )}
                           {breaking === p.key && (
                             <div role="group" aria-label={`Break your promise to do ${entry.title}?`} className="mt-2 rounded-control bg-sunken px-3 py-2.5">
                               <p className="text-[13px] leading-snug text-ink">You promised yourself this. Taking it out breaks that promise, and it stays on your record.</p>
@@ -397,16 +411,25 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
                     )
                   })}
                   {Array.from({ length: MAX_PLAN_SLOTS - picks.length }, (_, i) => (
-                    <motion.li
-                      key={`empty-${picks.length + i}`}
-                      layout={layout}
-                      transition={spring}
-                      className="flex items-center gap-3 rounded-[14px] border-[1.5px] border-dashed border-line-strong px-3 py-3 text-[13px] text-faint"
-                    >
-                      <span aria-hidden className="w-[138px] shrink-0 px-2.5 font-semibold tabular-nums max-sm:w-auto">
-                        – – : – –
-                      </span>
-                      {i === 0 ? (picks.length ? 'Add another below, or leave it open' : 'Pick something below') : 'Open'}
+                    <motion.li key={`empty-${picks.length + i}`} layout={layout} transition={spring}>
+                      <button
+                        type="button"
+                        onClick={() => setChoosing(true)}
+                        className={`group/slot flex w-full items-center gap-3 rounded-[14px] border-[1.5px] border-dashed border-line-strong px-3 py-3 text-left text-[13px] transition hover:border-solid hover:border-ink/40 hover:bg-elevated/70 outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          i === 0 ? 'text-muted' : 'text-faint'
+                        }`}
+                      >
+                        <span aria-hidden className="w-[138px] shrink-0 px-2.5 font-semibold tabular-nums max-sm:w-auto">
+                          – – : – –
+                        </span>
+                        <span className="min-w-0 flex-1">{i === 0 ? (picks.length ? 'Choose another, or leave it open' : 'Choose a quest, stage or loose end') : 'Open'}</span>
+                        <span
+                          aria-hidden
+                          className="grid size-7 shrink-0 place-items-center rounded-full border border-line-strong text-muted transition group-hover/slot:border-ink group-hover/slot:bg-ink group-hover/slot:text-canvas"
+                        >
+                          <Plus className="size-3.5" strokeWidth={2.25} />
+                        </span>
+                      </button>
                     </motion.li>
                   ))}
                 </AnimatePresence>
@@ -458,57 +481,6 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
               />
             </section>
 
-            {/* What could go in it, grouped by when it's due. */}
-            <div className="px-3 pt-5 pb-4 sm:px-5">
-              {groups.length === 0 ? (
-                <p className="px-2.5 py-4 text-center text-[13.5px] text-muted">
-                  {picks.length
-                    ? 'That’s everything open.'
-                    : `Nothing open to plan. Add a quest or a loose end first, or enjoy a free day${day === 'tomorrow' ? ' tomorrow' : ''}.`}
-                </p>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  {full && <p className="px-2.5 text-[12.5px] font-medium text-ink">Your plan is full. Three is plenty: remove one to swap it.</p>}
-                  {groups.map((g) => (
-                    <section key={g.id} aria-labelledby={`${titleId}-${g.id}`} className={`transition-opacity ${full ? 'opacity-55' : ''}`}>
-                      <h3 id={`${titleId}-${g.id}`} className="px-2.5 pb-1 text-[12px] font-semibold text-muted">
-                        {g.label} <span className="font-normal text-faint tabular-nums">{g.entries.length}</span>
-                      </h3>
-                      <ul>
-                        {g.entries.map((entry) => (
-                          <li key={entry.key}>
-                            <button
-                              type="button"
-                              disabled={full}
-                              onClick={() => add(entry)}
-                              aria-label={`Add ${entry.title} to the plan`}
-                              className="group/add flex w-full items-center gap-3 rounded-control px-2.5 py-2 text-left transition hover:bg-sunken/60 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:hover:bg-transparent"
-                            >
-                              <span className="grid size-5 shrink-0 place-items-center">{entry.icon}</span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-[14px] leading-snug font-medium break-words text-ink">{entry.title}</span>
-                                <span className="text-[12px]">
-                                  <span className={`font-medium ${entry.labelColor ? '' : 'text-muted'}`} style={entry.labelColor ? { color: entry.labelColor } : undefined}>
-                                    {entry.label}
-                                  </span>
-                                  {entry.sub && <span className="text-muted">, {entry.sub}</span>}
-                                </span>
-                              </span>
-                              <span
-                                aria-hidden
-                                className="grid size-7 shrink-0 place-items-center rounded-full border border-line-strong text-muted transition group-enabled/add:group-hover/add:border-ink group-enabled/add:group-hover/add:bg-ink group-enabled/add:group-hover/add:text-canvas"
-                              >
-                                <Plus className="size-3.5" strokeWidth={2.25} />
-                              </span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
 
           <footer className="flex items-center gap-2 border-t border-line bg-surface/60 px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-7">
@@ -550,6 +522,18 @@ function Sheet({ todayKey, items, tasks: liveTasks, plans, day: initialDay, onCl
           </footer>
         </form>
       </motion.div>
+      <PlanPicker
+        open={choosing}
+        day={day}
+        todayKey={todayKey}
+        quests={quests}
+        looseEnds={looseEnds}
+        stages={stagesByProject}
+        picked={picked}
+        promised={promised}
+        onToggle={toggle}
+        onClose={() => setChoosing(false)}
+      />
     </div>
   )
 }
@@ -617,46 +601,4 @@ function HoldToPromise({ disabled, onDone }: { disabled: boolean; onDone: () => 
       </button>
     </>
   )
-}
-
-function questEntry(item: QuestItem, todayKey: string, day: PlanDay): Entry {
-  const q = item.quest
-  const meta = CATEGORY[q.category]
-  const due = q.dueDate ? formatDayInline(q.dueDate, todayKey) : ''
-  const kind = planKind(item, day === 'tomorrow' ? planDayKey(todayKey, 'tomorrow') : undefined)
-  const [sub, note] =
-    kind === 'project'
-      ? ['a work session on its board', 'Project: a work session on its board']
-      : kind === 'moved'
-        ? [`due ${due}`, `Moves to ${day} (was due ${due})`]
-        : kind === 'redo'
-          ? [`was due ${due}`, `Missed ${due}: saving redoes it ${day}`]
-          : ['', '']
-  return {
-    key: `q:${q.id}`,
-    ref: { questId: q.id },
-    title: q.title,
-    icon: <meta.Icon aria-hidden className="size-full" />,
-    label: meta.label,
-    labelColor: meta.ink,
-    sub,
-    note,
-    dueTime: q.dueTime,
-  }
-}
-
-// A loose end's date is only a reminder, so planning one changes nothing but giving it a time.
-function taskEntry(task: Task, todayKey: string): Entry {
-  const late = !!task.dueDate && task.dueDate < todayKey
-  const due = task.dueDate ? formatDayInline(task.dueDate, todayKey) : ''
-  const sub = !task.dueDate ? '' : late ? `was due ${due}` : `due ${due}`
-  return {
-    key: `t:${task.id}`,
-    ref: { taskId: task.id },
-    title: task.title,
-    icon: <span aria-hidden className="size-[15px] rounded-full border-[1.5px] border-line-strong" />,
-    label: 'Loose end',
-    sub,
-    note: sub ? `Loose end, ${sub}` : 'Loose end',
-  }
 }

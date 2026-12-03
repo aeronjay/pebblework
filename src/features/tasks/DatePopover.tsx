@@ -107,7 +107,7 @@ export function DatePopover({ anchor, value, todayKey, label, min, clearable = t
         const to = e.relatedTarget as Node | null
         if (to && !panel.current?.contains(to) && !anchor.current?.contains(to)) onClose(false)
       }}
-      className="fixed z-[56] w-[280px] origin-top-right rounded-card bg-elevated p-3 text-ink shadow-pop ring-1 ring-line-strong"
+      className="fixed z-[58] w-[280px] origin-top-right rounded-card bg-elevated p-3 text-ink shadow-pop ring-1 ring-line-strong"
     >
       <div className="flex items-center justify-between">
         <button type="button" className={month} onClick={() => setCursor(addMonths(cursor, -1))} aria-label="Previous month">

@@ -3,7 +3,8 @@ import { useEffect } from 'react'
 import { useToday } from '../../app/useToday'
 import { getSettings } from '../../db/db'
 import { useNow, usePlan } from '../plan/hooks'
-import { isHandled, liveSlots, slotKey } from '../plan/model'
+import { liveSlots, slotView } from '../plan/model'
+import { useStages } from '../board/hooks'
 import { dayKey } from '../quests/day'
 import { useQuestToday } from '../quests/hooks'
 import { isDueToday } from '../quests/components/lists'
@@ -17,6 +18,7 @@ export function Reminders() {
   const settings = useLiveQuery(() => getSettings())
   const today = useQuestToday()
   const tasks = useTasks()
+  const stages = useStages()
   const now = useNow()
   const todayKey = dayKey(useToday())
   const plan = usePlan(todayKey)
@@ -37,11 +39,10 @@ export function Reminders() {
   }, [openCount])
 
   useEffect(() => {
-    if (!reminders.enabled || !today || !plan || !open || today.todayKey !== todayKey) return
-    const slots: ReminderSlot[] = liveSlots(plan.plan, today.items, tasks ?? []).map((s) => {
-      const item = s.questId ? today.items.find((i) => i.quest.id === s.questId) : undefined
-      const task = s.taskId ? tasks?.find((t) => t.id === s.taskId) : undefined
-      return { key: slotKey(s), time: s.time, title: item?.quest.title ?? task?.title ?? '', ifThen: s.ifThen, done: item ? isHandled(item) : !!task?.completedAt }
+    if (!reminders.enabled || !today || !plan || !open || !stages || today.todayKey !== todayKey) return
+    const slots: ReminderSlot[] = liveSlots(plan.plan, today.items, tasks ?? [], stages).map((s) => {
+      const v = slotView(s, today.items, tasks ?? [], stages)!
+      return { key: v.key, time: s.time, title: v.title, ifThen: s.ifThen, done: v.done }
     })
     const fired = readFired(todayKey)
     const due = dueReminders({ now, todayKey, settings: reminders, slots, open, tomorrowPlanned: !!plan.tomorrow && !plan.tomorrow.skipped, fired })

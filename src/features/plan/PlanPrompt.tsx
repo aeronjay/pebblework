@@ -2,7 +2,7 @@ import { format } from 'date-fns'
 import { CalendarClock, Sunrise } from 'lucide-react'
 import type { PlanSlot } from '../../db/types'
 import { parseDayKey } from '../quests/day'
-import { FRESH_START_LINE, formatTime, type FreshStart, type PlanDay } from './model'
+import { FRESH_START_LINE, formatTime, slotKey, type FreshStart, type PlanDay } from './model'
 
 const focus = 'outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
@@ -104,7 +104,7 @@ export function PlanPreview({
       {lines.length > 0 && (
         <ol className="mt-2 flex flex-col gap-1 pl-8">
           {lines.map(({ slot, title, done }) => (
-            <li key={slot.questId ?? slot.taskId} className="flex gap-3 text-[13.5px] leading-snug">
+            <li key={slotKey(slot)} className="flex gap-3 text-[13.5px] leading-snug">
               <span className="w-[68px] shrink-0 font-medium text-muted tabular-nums">{formatTime(slot.time)}</span>
               <span className={`min-w-0 break-words ${done ? 'text-faint line-through' : 'text-ink'}`}>{title}</span>
             </li>

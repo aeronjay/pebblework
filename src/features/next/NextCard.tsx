@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useState } from 'react'
 import { href, navigate } from '../../app/router'
 import type { PlanSlot, Task } from '../../db/types'
-import type { InProgressItem } from '../board/repo'
+import { toggleSubtask, type InProgressItem, type StageItem } from '../board/repo'
 import { DEFAULT_DURATION } from '../focus/model'
 import { startSession } from '../focus/repo'
 import { useGoalOf } from '../identity/goalContext'
@@ -29,20 +29,21 @@ interface Props {
   slots: PlanSlot[]
   tasks: Task[]
   inProgress: InProgressItem[]
+  stages: StageItem[]
   onAdd: () => void
 }
 
 // One thing, chosen for you, with a way to start it that asks for almost nothing ("Just 5 min"). Choosing what to do
 // is its own small task, and it's the one most often skipped; this takes it off the table. "Not now" moves to the next
 // candidate for this visit only: nothing is rescheduled, and nothing is judged.
-export function NextCard({ now, todayKey, items, slots, tasks, inProgress, onAdd }: Props) {
+export function NextCard({ now, todayKey, items, slots, tasks, inProgress, stages, onAdd }: Props) {
   const reduce = useReducedMotion()
   const toast = useToast()
   const feedback = useCompleteFeedback()
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set())
   const [busy, setBusy] = useState(false)
 
-  const candidates = nextCandidates({ now, todayKey, items, slots, tasks, inProgress })
+  const candidates = nextCandidates({ now, todayKey, items, slots, tasks, inProgress, stages })
   const pick = pickNext(candidates, skipped)
   const goal = useGoalOf(pick ? goalIdOf(pick) : undefined)
 
@@ -75,12 +76,15 @@ export function NextCard({ now, todayKey, items, slots, tasks, inProgress, onAdd
       else if (ok && goal) toast.show(isOutcome(goal) ? `One step closer: ${goal.statement}.` : `+1 vote for: ${goal.statement}.`, 'info')
     } else if (pick.kind === 'task') {
       await toast.run(() => toggleTask(pick.task.id))
+    } else if (pick.subtaskId) {
+      const r = await toast.run(() => toggleSubtask(pick.card.card.id, pick.subtaskId!, true))
+      if (r?.awarded) toast.show('+1 stone for today — claim it on the calendar', 'info')
     }
     setBusy(false)
   }
 
-  // A card, or a project given a time in the plan: the work lives on its board.
-  const board = pick?.kind === 'card' ? pick.card.quest.id : pick?.kind === 'quest' && isProject(pick.item.quest) ? pick.item.quest.id : undefined
+  // A stage, or a project given a time in the plan: the work lives on its board. (A single subtask can just be ticked.)
+  const board = pick?.kind === 'card' && !pick.subtaskId ? pick.card.quest.id : pick?.kind === 'quest' && isProject(pick.item.quest) ? pick.item.quest.id : undefined
 
   return (
     <section aria-label="Next up" className="rounded-card border border-line-strong bg-surface px-5 py-4 sm:px-6 sm:py-5">
@@ -160,7 +164,7 @@ function Pick({ pick, goal }: { pick: NextPick; goal?: { text: string; why?: str
           {goal.why && <span>. {goal.why}</span>}
         </p>
       )}
-      {pick.kind !== 'card' && pick.slot?.ifThen && <p className="mt-1 text-[13px] text-muted">If it slips, I’ll {pick.slot.ifThen}</p>}
+      {pick.slot?.ifThen && <p className="mt-1 text-[13px] text-muted">If it slips, I’ll {pick.slot.ifThen}</p>}
     </>
   )
 }

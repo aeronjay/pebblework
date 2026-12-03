@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { loadBoard, loadInProgress, loadProjects, type BoardState, type InProgressItem, type ProjectSummary } from './repo'
+import { loadBoard, loadInProgress, loadProjects, loadStages, type BoardState, type InProgressItem, type ProjectSummary, type StageItem } from './repo'
 
-export type { BoardState, InProgressItem, ProjectSummary }
+export type { BoardState, InProgressItem, ProjectSummary, StageItem }
 
 // undefined while loading; null when the quest is missing, deleted, or not a project.
 export function useBoard(questId: string): BoardState | null | undefined {
@@ -18,3 +18,8 @@ export function useInProgress(): InProgressItem[] | undefined {
   return useLiveQuery(() => loadInProgress())
 }
 
+
+// Every stage (board card) of every live project, for plans. undefined while loading.
+export function useStages(): StageItem[] | undefined {
+  return useLiveQuery(() => loadStages())
+}
