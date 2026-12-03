@@ -7,6 +7,7 @@ import { addDaysToKey, dayKey, isMissed, isProject, isQuestCompletion, isoToDayK
 import { QuestError } from '../quests/errors'
 import { doItToday, updateQuest } from '../quests/repo'
 import { IF_THEN_MAX, MAX_PLAN_SLOTS, PLAN_NOTE_MAX, isValidTime, slotKey, sortSlots } from './model'
+import { cardIdOfKey } from './slot'
 
 export async function getPlan(key: string, database: MarbleDB = db): Promise<DayPlan | undefined> {
   const p = await database.dayPlans.get(key)
@@ -18,12 +19,20 @@ function cleanSlots(slots: PlanSlot[]): PlanSlot[] {
   const seen = new Set<string>()
   return sortSlots(
     slots.map((s) => {
-      if (!s.questId === !s.taskId) throw new QuestError('Each slot plans one quest or one loose end.')
+      if ([s.questId, s.taskId, s.cardId].filter(Boolean).length !== 1 || (s.subtaskId && !s.cardId)) {
+        throw new QuestError('Each slot plans one quest, loose end, stage or subtask.')
+      }
       if (seen.has(slotKey(s))) throw new QuestError('Each one goes in the plan once.')
       seen.add(slotKey(s))
       if (!isValidTime(s.time)) throw new QuestError('Give each planned quest a start time.')
       const ifThen = s.ifThen?.trim().replace(/\s+/g, ' ').slice(0, IF_THEN_MAX)
-      const ref = s.questId ? { questId: s.questId } : { taskId: s.taskId }
+      const ref: Pick<PlanSlot, 'questId' | 'taskId' | 'cardId' | 'subtaskId'> = s.questId
+        ? { questId: s.questId }
+        : s.taskId
+          ? { taskId: s.taskId }
+          : s.subtaskId
+            ? { cardId: s.cardId, subtaskId: s.subtaskId }
+            : { cardId: s.cardId }
       return ifThen ? { ...ref, time: s.time, ifThen } : { ...ref, time: s.time }
     }),
   )
@@ -91,32 +100,49 @@ export interface PlanInput {
 
 const toInput = (input: PlanSlot[] | PlanInput): PlanInput => (Array.isArray(input) ? { slots: input } : input)
 
-// Replaces the day's plan and promises everything on it. Quests and loose ends must be live; an empty list is a valid
-// plan ("nothing needs a time today"). Anything promised earlier and left out is broken.
+// Replaces the day's plan and promises everything on it. Quests, loose ends, stages and subtasks must be live; an
+// empty list is a valid plan ("nothing needs a time today"). Anything promised earlier and left out is broken.
 export async function savePlan(key: string, input: PlanSlot[] | PlanInput, now: Date = new Date(), database: MarbleDB = db): Promise<void> {
   const { slots, note } = toInput(input)
   const clean = cleanSlots(slots)
-  const [quests, tasks] = await Promise.all([
+  const [quests, tasks, cards] = await Promise.all([
     database.quests.bulkGet(clean.flatMap((s) => (s.questId ? [s.questId] : []))),
     database.tasks.bulkGet(clean.flatMap((s) => (s.taskId ? [s.taskId] : []))),
+    database.cards.bulkGet(clean.flatMap((s) => (s.cardId ? [s.cardId] : []))),
   ])
-  if ([...quests, ...tasks].some((x) => !x || x.deletedAt)) throw new QuestError('One of those no longer exists.')
+  const projects = await database.quests.bulkGet(cards.flatMap((c) => (c ? [c.questId] : [])))
+  if ([...quests, ...tasks, ...cards, ...projects].some((x) => !x || x.deletedAt)) throw new QuestError('One of those no longer exists.')
   const titles = new Map<string, string>([...quests.map((q) => [`q:${q!.id}`, q!.title] as const), ...tasks.map((t) => [`t:${t!.id}`, t!.title] as const)])
+  for (const s of clean) {
+    if (!s.cardId) continue
+    const card = cards.find((c) => c!.id === s.cardId)!
+    const sub = s.subtaskId ? card.subtasks.find((x) => x.id === s.subtaskId) : undefined
+    if (s.subtaskId && !sub) throw new QuestError('One of those no longer exists.')
+    titles.set(slotKey(s), sub ? sub.title : card.title)
+  }
   await put(key, { slots: clean, note, promise: clean.map((s) => ({ key: slotKey(s), title: titles.get(slotKey(s)) ?? '' })) }, now, database)
 }
 
 // Which promised things were finished on day `key`: a quest with any completion that day (a project: any work on its
-// board), a loose end finished on or before it.
+// board), a loose end finished on or before it, a stage moved into its done column that day, a subtask checked that
+// day (or a stage/subtask already finished by then, like a loose end).
 export async function keptKeys(key: string, promise: PromiseItem[], database: MarbleDB = db): Promise<Set<string>> {
   const questIds = promise.flatMap((p) => (p.key.startsWith('q:') ? [p.key.slice(2)] : []))
   const taskIds = promise.flatMap((p) => (p.key.startsWith('t:') ? [p.key.slice(2)] : []))
-  const [completions, tasks] = await Promise.all([
+  const cardIds = [...new Set(promise.flatMap((p) => cardIdOfKey(p.key) ?? []))]
+  const [completions, tasks, cardDone, cards] = await Promise.all([
     questIds.length ? database.questCompletions.where('questId').anyOf(questIds).toArray() : [],
     database.tasks.bulkGet(taskIds),
+    cardIds.length ? database.questCompletions.where('cardId').anyOf(cardIds).toArray() : [],
+    database.cards.bulkGet(cardIds),
   ])
+  const by = (c: { deletedAt?: string; dayKey: string }) => !c.deletedAt && c.dayKey <= key
   return new Set([
     ...completions.filter((c) => !c.deletedAt && c.dayKey === key).map((c) => `q:${c.questId}`),
     ...tasks.flatMap((t) => (t?.completedAt && isoToDayKey(t.completedAt) <= key ? [`t:${t.id}`] : [])),
+    ...cardDone.filter((c) => by(c) && c.kind === 'card').map((c) => `c:${c.cardId}`),
+    ...cards.flatMap((c) => (c?.doneAt && isoToDayKey(c.doneAt) <= key ? [`c:${c.id}`] : [])),
+    ...cardDone.filter((c) => by(c) && c.kind === 'subtask').map((c) => `s:${c.id.slice('subtask:'.length)}`),
   ])
 }
 
@@ -125,10 +151,21 @@ export async function keptKeys(key: string, promise: PromiseItem[], database: Ma
 // that was so. Something deleted after its day keeps its record.
 export async function livePromise(key: string, promise: PromiseItem[], database: MarbleDB = db): Promise<PromiseItem[]> {
   const ids = (prefix: string) => promise.flatMap((p) => (p.key.startsWith(prefix) ? [p.key.slice(2)] : []))
-  const [quests, tasks] = await Promise.all([database.quests.bulkGet(ids('q:')), database.tasks.bulkGet(ids('t:'))])
+  const cardIds = [...new Set(promise.flatMap((p) => cardIdOfKey(p.key) ?? []))]
+  const [quests, tasks, cards] = await Promise.all([database.quests.bulkGet(ids('q:')), database.tasks.bulkGet(ids('t:')), database.cards.bulkGet(cardIds)])
+  const projects = await database.quests.bulkGet(cards.flatMap((c) => (c ? [c.questId] : [])))
   const goneBy = (x: { id: string; deletedAt?: string } | undefined, prefix: string) => (x?.deletedAt && isoToDayKey(x.deletedAt) <= key ? [`${prefix}${x.id}`] : [])
   const gone = new Set([...quests.flatMap((q) => goneBy(q, 'q:')), ...tasks.flatMap((t) => goneBy(t, 't:'))])
-  return promise.filter((p) => !gone.has(p.key))
+  // A stage is gone with its card or its project; a subtask also once it's been deleted from the card (subtasks
+  // keep no deletion date, so that counts as gone for every day).
+  const stageGone = (p: PromiseItem): boolean => {
+    const id = cardIdOfKey(p.key)
+    if (!id) return false
+    const card = cards.find((c) => c?.id === id)
+    if (!card || goneBy(card, '').length || goneBy(projects.find((q) => q?.id === card.questId), '').length) return true
+    return p.key.startsWith('s:') && !card.subtasks.some((x) => `s:${id}:${x.id}` === p.key)
+  }
+  return promise.filter((p) => !gone.has(p.key) && !stageGone(p))
 }
 
 // "Not today": the prompt stays quiet for the rest of the day.

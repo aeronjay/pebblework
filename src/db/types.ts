@@ -216,6 +216,7 @@ export interface Card extends Meta {
   order: number // within its column
   note?: string
   dueDate?: string // dayKey; reminder only, never blocks a day
+  deadline?: string // dayKey; "finish by": the stage's own deadline, set on purpose (unlike the reminder above)
   subtasks: Subtask[]
   doneAt?: string // ISO when the card last entered the done column
 }
@@ -240,11 +241,13 @@ export interface Stone extends Meta {
   starter?: true // carried into a fresh jar when the last one sealed (a head start), not earned by a completion
 }
 
-// One quest given a start time in the morning plan: an implementation intention ("at 9:00 I'll …"), with an optional
+// One thing given a start time in the morning plan: an implementation intention ("at 9:00 I'll …"), with an optional
 // fallback for when the day doesn't go to plan.
 export interface PlanSlot {
   questId?: string // a quest or project…
-  taskId?: string // …or a loose end; exactly one of the two is set
+  taskId?: string // …or a loose end…
+  cardId?: string // …or a stage (a project board card); exactly one of the three is set
+  subtaskId?: string // with cardId: one subtask of that stage rather than the whole stage
   time: string // "HH:mm"
   ifThen?: string // "If it slips, I'll …"
 }
@@ -252,7 +255,7 @@ export interface PlanSlot {
 // One thing promised in a day's plan. Kept = finished on that day; anything else is broken once the day is over.
 // `title` is copied so the record survives the quest or loose end being deleted.
 export interface PromiseItem {
-  key: string // the slot's key: "q:<id>" / "t:<id>"
+  key: string // the slot's key: "q:<id>" / "t:<id>" / "c:<cardId>" / "s:<cardId>:<subtaskId>"
   title: string
   brokenAt?: string // taken out of the plan after it was promised
 }

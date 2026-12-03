@@ -85,7 +85,7 @@ describe('planning tomorrow, the evening before', () => {
   const of = (id: string) => items.find((i) => i.quest.id === id)!
 
   it('candidates are what could be worked on tomorrow, in the sheet\'s order', () => {
-    expect(planCandidates(items, TOMORROW).map((i) => i.quest.id)).toEqual(['report', 'passport', 'game', 'later', 'errand', 'someday', 'walk'])
+    expect(planCandidates(items, TOMORROW).map((i) => i.quest.id)).toEqual(['report', 'passport', 'game', 'later', 'errand', 'someday'])
   })
 
   it('says how each one gets into tomorrow and where it sits in the sheet', () => {

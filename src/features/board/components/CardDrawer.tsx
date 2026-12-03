@@ -1,5 +1,5 @@
 import { addDays, format, parseISO } from 'date-fns'
-import { AlarmClock, AlignLeft, CalendarPlus, ChevronDown, ListChecks, Trash2, X } from 'lucide-react'
+import { AlarmClock, AlignLeft, CalendarPlus, ChevronDown, Flag, ListChecks, Trash2, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -11,6 +11,7 @@ import { trapTab, useModal } from './a11y'
 import { describeDue, subtaskProgress } from './model'
 import { SubtaskList } from './SubtaskList'
 import { DatePopover } from '../../tasks/DatePopover'
+import { FINISH_TONE, finishBy } from '../../projects/model'
 
 interface Props {
   card: Card | undefined // undefined = closed
@@ -122,6 +123,23 @@ function Drawer({ card, columns, doneColumnId, category, todayKey, onMove, onDel
           <TitleEditor id={titleId} value={card.title} onSave={(title) => save({ title })} />
 
           <dl className="mt-5 grid grid-cols-[112px_1fr] items-center gap-y-2 text-[13.5px]">
+            <dt className={label}>
+              <Flag aria-hidden className="size-3.5" strokeWidth={1.75} />
+              <span id={`${titleId}-deadline-label`}>Finish by</span>
+            </dt>
+            <dd className="min-w-0">
+              <DeadlineField
+                id={`${titleId}-deadline`}
+                value={card.deadline}
+                todayKey={todayKey}
+                done={card.columnId === doneColumnId}
+                onChange={(deadline) => void save({ deadline })}
+              />
+            </dd>
+          </dl>
+          <p className="mt-1.5 pl-[112px] text-[12px] leading-snug text-faint">Your deadline for this stage. Home brings it up as the day gets close.</p>
+
+          <dl className="mt-4 grid grid-cols-[112px_1fr] items-center gap-y-2 text-[13.5px]">
             <dt className={label}>
               <AlarmClock aria-hidden className="size-3.5" strokeWidth={1.75} />
               <span id={`${titleId}-due-label`}>Reminder</span>
@@ -373,6 +391,92 @@ function ReminderField({ id, value, todayKey, onChange }: { id: string; value?: 
           value={value}
           todayKey={todayKey}
           label="Reminder date"
+          clearable={false}
+          align="start"
+          onClose={close}
+          onPick={(next) => {
+            if (next) onChange(next)
+            close(true)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+// The stage's deadline: chips for the usual distances, or the month grid. Once set it says how long is left.
+function DeadlineField({ id, value, todayKey, done, onChange }: { id: string; value?: string; todayKey: string; done: boolean; onChange: (v: string | null) => void }) {
+  const anchor = useRef<HTMLButtonElement>(null)
+  const [picking, setPicking] = useState(false)
+  const inDays = (n: number) => format(addDays(parseISO(todayKey), n), 'yyyy-MM-dd')
+  const open = () => setPicking((v) => !v)
+  const close = useCallback((refocus: boolean) => {
+    setPicking(false)
+    if (refocus) anchor.current?.focus()
+  }, [])
+  const f = finishBy(value, todayKey, done)
+  const chip =
+    'inline-flex h-8 items-center gap-1.5 rounded-[9px] px-2.5 text-[13px] font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring'
+  return (
+    <div className="relative flex flex-wrap items-center gap-1.5">
+      {value ? (
+        <>
+          <button
+            ref={anchor}
+            type="button"
+            onClick={open}
+            aria-haspopup="dialog"
+            aria-expanded={picking}
+            aria-labelledby={`${id}-label ${id}-value`}
+            className={`${chip} border border-line-strong bg-surface text-ink hover:border-ring/50`}
+          >
+            <Flag aria-hidden className="size-3.5 text-muted" strokeWidth={1.75} />
+            <span id={`${id}-value`}>{format(parseISO(value), 'EEE, MMM d')}</span>
+          </button>
+          {f ? (
+            <span className={`inline-flex h-6 items-center rounded-chip px-2 text-[12px] font-medium tabular-nums ${FINISH_TONE[f.tone]}`}>{f.left}</span>
+          ) : (
+            done && <span className="text-[12px] text-muted">Done</span>
+          )}
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            aria-label="Clear deadline"
+            className="grid size-8 place-items-center rounded-[9px] text-faint outline-none transition hover:bg-sunken hover:text-ink focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X aria-hidden className="size-4" strokeWidth={1.75} />
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            ref={anchor}
+            type="button"
+            onClick={open}
+            aria-haspopup="dialog"
+            aria-expanded={picking}
+            aria-labelledby={`${id}-label`}
+            aria-describedby={`${id}-none`}
+            className={`${chip} border border-dashed border-line-strong text-muted hover:border-solid hover:bg-sunken/60 hover:text-ink`}
+          >
+            <CalendarPlus aria-hidden className="size-3.5" strokeWidth={1.75} />
+            <span id={`${id}-none`}>Set a deadline</span>
+          </button>
+          <button type="button" onClick={() => onChange(inDays(3))} className={`${chip} text-muted hover:bg-sunken hover:text-ink`}>
+            In 3 days
+          </button>
+          <button type="button" onClick={() => onChange(inDays(7))} className={`${chip} text-muted hover:bg-sunken hover:text-ink max-[440px]:hidden`}>
+            In a week
+          </button>
+        </>
+      )}
+      {picking && (
+        <DatePopover
+          anchor={anchor}
+          value={value}
+          todayKey={todayKey}
+          label="Finish by"
+          min={todayKey}
           clearable={false}
           align="start"
           onClose={close}
